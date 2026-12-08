@@ -4,7 +4,8 @@
 # Usage: ./release.sh      (TSA_URL=<timestamp server> only if the default Apple timestamp fails)
 set -euo pipefail
 cd ${0:A:h}
-ID=${TYPIX_DEVELOPER_ID:-"Developer ID Application: Yael Michal Dredzen (QJ3359CB4R)"}
+ID=${TYPIX_DEVELOPER_ID:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}
+[[ -n $ID ]] || { echo "No Developer ID Application certificate found"; exit 1; }
 ENT=Resources/Typix.entitlements
 ./build.sh
 rm -rf dist; mkdir -p dist

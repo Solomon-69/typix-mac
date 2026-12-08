@@ -35,6 +35,12 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         config.mediaTypesRequiringUserActionForPlayback = []
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
         config.applicationNameForUserAgent = "Typix-Mac"
+        // No WebRTC: Typix does not use it, and the Cloudflare captcha's WebRTC probe would make macOS ask
+        // "Allow Typix to find devices on local networks?". Turned off in WebKit, and hidden from page scripts too.
+        Self.disablePeerConnections(config.preferences)
+        let noRTC = "try{for(const k of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel'])Object.defineProperty(window,k,{value:undefined,configurable:true,writable:true})}catch(e){}"
+        config.userContentController.addUserScript(
+            WKUserScript(source: noRTC, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         let flag = "window.TYPIX_MAC_APP=1;document.documentElement.setAttribute('data-macapp','1');"
         config.userContentController.addUserScript(
             WKUserScript(source: flag, injectionTime: .atDocumentStart, forMainFrameOnly: false))
@@ -46,6 +52,14 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         if #available(macOS 13.3, *) { webView.isInspectable = true }
+    }
+
+    /// WKPreferences' `_setPeerConnectionEnabled:` (WebKit's own switch for WebRTC), only if this macOS has it.
+    private static func disablePeerConnections(_ prefs: WKPreferences) {
+        let sel = NSSelectorFromString("_setPeerConnectionEnabled:")
+        guard prefs.responds(to: sel), let m = class_getInstanceMethod(type(of: prefs), sel) else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        unsafeBitCast(method_getImplementation(m), to: Setter.self)(prefs, sel, false)
     }
 
     func loadHome() { webView.load(URLRequest(url: homeURL)) }
@@ -91,7 +105,8 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate {
             guard let self else { return }
             let js = """
             JSON.stringify({url: location.href, title: document.title, macapp: document.documentElement.getAttribute('data-macapp'),
-              flag: window.TYPIX_MAC_APP || 0, ua: navigator.userAgent,
+              flag: window.TYPIX_MAC_APP || 0, ua: navigator.userAgent, rtc: typeof window.RTCPeerConnection,
+              captchaToken: ((document.querySelector('[name="cf-turnstile-response"]') || {}).value || '').length,
               downloadForMacVisible: [...document.querySelectorAll('a,button')].some(e => /download for mac/i.test(e.textContent || '') && e.offsetParent !== null)})
             """
             self.webView.evaluateJavaScript(js) { result, _ in
@@ -104,7 +119,8 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
         }
         snapshotWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
+        let delay = max(UserDefaults.standard.double(forKey: "TypixSnapshotDelay"), 5)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
