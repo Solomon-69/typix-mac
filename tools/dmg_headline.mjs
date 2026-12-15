@@ -7,7 +7,7 @@ const out = process.argv[2];
 const b = await launch();
 const p = await b.newPage({ viewport: { width: 660, height: 420 }, deviceScaleFactor: 2 });
 await p.setContent(`<style>
-@font-face{font-family:SG;font-weight:400 900;src:url(https://typix.pages.dev/fonts/schibsted-grotesk-latin.woff2) format('woff2')}
+@font-face{font-family:SG;font-weight:400 900;src:url(https://typix.org/fonts/schibsted-grotesk-latin.woff2) format('woff2')}
 html,body{margin:0;background:transparent}
 p{position:absolute;left:0;right:0;margin:0;text-align:center;font:400 30px/40px SG;color:rgb(118,112,106);letter-spacing:-.005em}
 b{font-weight:700;color:rgb(44,40,36)}

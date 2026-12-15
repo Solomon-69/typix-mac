@@ -1,11 +1,11 @@
-// Typix for Mac: a small native window around https://typix.pages.dev
+// Typix for Mac: a small native window around https://typix.org
 // Swift + AppKit + WKWebView, no third-party code.
 import AppKit
 import WebKit
 import AuthenticationServices
 
-let homeURL = URL(string: "https://typix.pages.dev/app.html")!
-let siteURL = URL(string: "https://typix.pages.dev")!
+let homeURL = URL(string: "https://typix.org/app.html")!
+let siteURL = URL(string: "https://typix.org")!
 // Real Safari user agent, so Google sign-in does not refuse the embedded view.
 let safariUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 
@@ -14,10 +14,10 @@ func staysInApp(_ url: URL) -> Bool {
     guard let scheme = url.scheme?.lowercased() else { return true }
     if ["about", "blob", "data", "javascript"].contains(scheme) { return true }
     guard scheme == "http" || scheme == "https", let host = url.host?.lowercased() else { return false }
-    let exact: Set<String> = ["typix.pages.dev", "accounts.google.com", "appleid.apple.com",
+    let exact: Set<String> = ["typix.org", "typix.pages.dev", "accounts.google.com", "appleid.apple.com",
                               "github.com", "checkout.stripe.com", "challenges.cloudflare.com"]
     if exact.contains(host) { return true }
-    let suffixes = [".typix.pages.dev", ".supabase.co", ".google.com", ".apple.com", ".stripe.com"]
+    let suffixes = [".typix.org", ".typix.pages.dev", ".supabase.co", ".google.com", ".apple.com", ".stripe.com"]
     return suffixes.contains { host.hasSuffix($0) }
 }
 
@@ -85,7 +85,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         guard ["google", "apple", "github"].contains(provider) else { return }
         let safeNext = (next.hasPrefix("/") && !next.hasPrefix("//")) ? next : "/app.html"
         guard authSession == nil else { return }
-        var c = URLComponents(string: "https://typix.pages.dev/login.html")!
+        var c = URLComponents(string: "https://typix.org/login.html")!
         c.queryItems = [URLQueryItem(name: "native", value: provider), URLQueryItem(name: "next", value: safeNext)]
         guard let url = c.url else { return }
         let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "typix") { [weak self] cb, err in
@@ -132,11 +132,11 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         t.removeFirst(); t.removeLast(); return t
     }
 
-    /// Runs script in the page. If the page is not on typix.pages.dev, loads the login page first and runs it after load.
+    /// Runs script in the page. If the page is not on typix.org, loads the login page first and runs it after load.
     private func callPage(_ script: String, wait: Bool) {
         if webView.url?.host == siteURL.host { webView.evaluateJavaScript(script, completionHandler: nil); return }
         pendingJS = script
-        webView.load(URLRequest(url: URL(string: "https://typix.pages.dev/login.html")!))
+        webView.load(URLRequest(url: URL(string: "https://typix.org/login.html")!))
     }
 
     func loadHome() { webView.load(URLRequest(url: homeURL)) }

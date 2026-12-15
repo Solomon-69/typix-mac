@@ -1,6 +1,6 @@
 # Typix for Mac
 
-A small Mac app for [Typix](https://typix.pages.dev), the typing trainer. It opens Typix in its own window with its own Dock icon, keeps you signed in, and keeps your plan and progress.
+A small Mac app for [Typix](https://typix.org), the typing trainer. It opens Typix in its own window with its own Dock icon, keeps you signed in, and keeps your plan and progress.
 
 **Download:** [Typix.dmg](https://github.com/Solomon-69/typix-mac/releases/latest/download/Typix.dmg) (macOS 13 or later, Apple silicon and Intel). Open it and drag Typix into Applications. The app is signed and checked by Apple (notarized), so it opens like any normal app.
 
