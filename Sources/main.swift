@@ -2,6 +2,7 @@
 // Swift + AppKit + WKWebView, no third-party code.
 import AppKit
 import WebKit
+import AuthenticationServices
 
 let homeURL = URL(string: "https://typix.pages.dev/app.html")!
 let siteURL = URL(string: "https://typix.pages.dev")!
@@ -25,7 +26,7 @@ final class TypixWindow: NSWindow {
     override func noResponder(for eventSelector: Selector) {}
 }
 
-final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate {
+final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, ASWebAuthenticationPresentationContextProviding {
     let webView: WKWebView
     private var lastURL: URL = homeURL
 
@@ -46,6 +47,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate {
             WKUserScript(source: flag, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
+        config.userContentController.add(self, name: "typixAuth")
         webView.customUserAgent = safariUA
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
@@ -62,6 +64,81 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         unsafeBitCast(method_getImplementation(m), to: Setter.self)(prefs, sel, false)
     }
 
+
+    // MARK: native sign-in (Google / Apple / GitHub) in a secure Apple sign-in window
+    private var authSession: ASWebAuthenticationSession?
+    private var pendingJS: String?
+    private static let tokenRE = try! NSRegularExpression(pattern: "^[A-Za-z0-9._-]{10,4096}$")
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        webView.window ?? NSApp.windows.first ?? ASPresentationAnchor()
+    }
+
+    func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "typixAuth", let body = message.body as? [String: Any],
+              let provider = body["provider"] as? String else { return }
+        let next = (body["next"] as? String) ?? "/app.html"
+        startNativeAuth(provider: provider, next: next)
+    }
+
+    func startNativeAuth(provider: String, next: String) {
+        guard ["google", "apple", "github"].contains(provider) else { return }
+        let safeNext = (next.hasPrefix("/") && !next.hasPrefix("//")) ? next : "/app.html"
+        guard authSession == nil else { return }
+        var c = URLComponents(string: "https://typix.pages.dev/login.html")!
+        c.queryItems = [URLQueryItem(name: "native", value: provider), URLQueryItem(name: "next", value: safeNext)]
+        guard let url = c.url else { return }
+        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "typix") { [weak self] cb, err in
+            guard let self else { return }
+            self.authSession = nil
+            if let err {
+                let cancelled = (err as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+                self.callPage("window.__typixNativeAuthError && window.__typixNativeAuthError(\(Self.js(cancelled ? "cancelled" : "sign-in failed")))", wait: false)
+                return
+            }
+            self.handleCallback(cb)
+        }
+        session.presentationContextProvider = self
+        session.prefersEphemeralWebBrowserSession = false
+        authSession = session
+        if !session.start() { authSession = nil; callPage("window.__typixNativeAuthError && window.__typixNativeAuthError(\(Self.js("could not start")))", wait: false) }
+    }
+
+    private func handleCallback(_ url: URL?) {
+        guard let url, url.scheme == "typix", url.host == "auth", let frag = url.fragment else {
+            return callPage("window.__typixNativeAuthError && window.__typixNativeAuthError(\(Self.js("bad callback")))", wait: false)
+        }
+        var f: [String: String] = [:]
+        for part in frag.split(separator: "&") {
+            let kv = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            if kv.count == 2 { f[String(kv[0])] = String(kv[1]).removingPercentEncoding ?? "" }
+        }
+        if let e = f["error"] {
+            return callPage("window.__typixNativeAuthError && window.__typixNativeAuthError(\(Self.js(String(e.prefix(200)))))", wait: false)
+        }
+        func ok(_ t: String?) -> Bool { guard let t else { return false }
+            return Self.tokenRE.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil }
+        guard ok(f["at"]), ok(f["rt"]) else {
+            return callPage("window.__typixNativeAuthError && window.__typixNativeAuthError(\(Self.js("bad tokens")))", wait: false)
+        }
+        let n = f["next"] ?? "/app.html"
+        let next = (n.hasPrefix("/") && !n.hasPrefix("//")) ? n : "/app.html"
+        callPage("window.__typixNativeAuth && window.__typixNativeAuth(\(Self.js(f["at"]!)), \(Self.js(f["rt"]!)), \(Self.js(next)))", wait: true)
+    }
+
+    /// JSON-encoded string literal, safe to put inside JavaScript.
+    private static func js(_ s: String) -> String {
+        guard let d = try? JSONSerialization.data(withJSONObject: [s]), var t = String(data: d, encoding: .utf8) else { return "\"\"" }
+        t.removeFirst(); t.removeLast(); return t
+    }
+
+    /// Runs script in the page. If the page is not on typix.pages.dev, loads the login page first and runs it after load.
+    private func callPage(_ script: String, wait: Bool) {
+        if webView.url?.host == siteURL.host { webView.evaluateJavaScript(script, completionHandler: nil); return }
+        pendingJS = script
+        webView.load(URLRequest(url: URL(string: "https://typix.pages.dev/login.html")!))
+    }
+
     func loadHome() { webView.load(URLRequest(url: homeURL)) }
 
     // MARK: navigation policy
@@ -71,6 +148,10 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let scheme = url.scheme?.lowercased() ?? ""
         if scheme == "typix-retry" { retry(); return decisionHandler(.cancel) }
         let isMain = action.targetFrame?.isMainFrame ?? false
+        // Old flow: Google blocks sign-in inside an embedded view. Use the secure Apple sign-in window instead.
+        if isMain, scheme == "https", url.host?.lowercased() == "accounts.google.com" {
+            startNativeAuth(provider: "google", next: "/app.html"); return decisionHandler(.cancel)
+        }
         // mailto:, tel:, app links: hand to macOS.
         if isMain, !["http", "https", "about", "blob", "data", "javascript"].contains(scheme) {
             NSWorkspace.shared.open(url); return decisionHandler(.cancel)
@@ -92,6 +173,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let u = webView.url, u.scheme == "https" { lastURL = u }
+        if let js = pendingJS, webView.url?.host == siteURL.host { pendingJS = nil; webView.evaluateJavaScript(js, completionHandler: nil) }
         if let path = UserDefaults.standard.string(forKey: "TypixSnapshot") { scheduleSnapshot(path) }
     }
 
@@ -105,7 +187,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate {
             guard let self else { return }
             let js = """
             JSON.stringify({url: location.href, title: document.title, macapp: document.documentElement.getAttribute('data-macapp'),
-              flag: window.TYPIX_MAC_APP || 0, ua: navigator.userAgent, rtc: typeof window.RTCPeerConnection,
+              flag: window.TYPIX_MAC_APP || 0, nativeAuth: !!(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.typixAuth), ua: navigator.userAgent, rtc: typeof window.RTCPeerConnection,
               captchaToken: ((document.querySelector('[name="cf-turnstile-response"]') || {}).value || '').length,
               downloadForMacVisible: [...document.querySelectorAll('a,button')].some(e => /download for mac/i.test(e.textContent || '') && e.offsetParent !== null)})
             """
@@ -191,8 +273,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         w.isReleasedWhenClosed = false
         w.contentView = web.webView
         w.delegate = self
-        w.center()
-        w.setFrameAutosaveName("TypixMainWindow")
+        let key = "NSWindow Frame TypixMainWindow2"
+        let hadSaved = UserDefaults.standard.string(forKey: key) != nil
+        w.setFrameAutosaveName("TypixMainWindow2")
+        // First ever open: fill the whole visible screen. Later opens keep the saved size.
+        if !hadSaved, let vf = NSScreen.main?.visibleFrame { w.setFrame(vf, display: false) }
         w.makeKeyAndOrderFront(nil)
         w.makeFirstResponder(web.webView)
         window = w

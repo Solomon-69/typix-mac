@@ -7,7 +7,7 @@ A small Mac app for [Typix](https://typix.pages.dev), the typing trainer. It ope
 ## What it does
 
 - Shows the live Typix site, so new lessons arrive without a new download.
-- Sign in with email, Google, Apple or GitHub. You stay signed in.
+- Sign in with email, Google, Apple or GitHub. Google, Apple and GitHub open a secure Apple sign-in window. You stay signed in.
 - Links to other websites open in your normal browser.
 - Typing sounds work straight away, and unused keys never make the Mac beep.
 - If the internet drops, it shows a Try again button.
