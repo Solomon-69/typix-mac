@@ -21,7 +21,7 @@ tw = int((x1 - x0) * SCALE); th = round(g.height * tw / g.width)
 g = g.resize((tw, th), Image.LANCZOS)
 layer = Image.new('RGBA', (1024, 1024), (0, 0, 0, 0))
 cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
-layer.paste(g, (cx - tw // 2 - 8, cy - th // 2 - 6), g)
+layer.alpha_composite(g, (cx - tw // 2, cy - th // 2))  # 15 Dec: alpha_composite, not paste(g, mask=g), which squared the alpha and dimmed the see-through dashes; the mark is centred by its own box (the -8/-6 nudge made up for the old lopsided mark)
 G = np.array(layer).astype(np.float32)
 a = G[..., 3] / 255
 
